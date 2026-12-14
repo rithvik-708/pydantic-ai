@@ -488,7 +488,8 @@ prompt the keyboard does:
   model, as its menu would with `host.save_settings`, then loads it again if they changed.
   `settings_menu(NAME)` is a loaded plugin's declared `SettingsMenu`, or `None`, and
   `await edit_settings(NAME, edit)` runs `edit(menu)` (apply or reset a row through its
-  `source`, or run one of its `actions` with your own `Dialogs`), then loads the plugin again if
+  `source`, or run one of its `actions` with your own `Dialogs`, awaiting its `on_open` before
+  and its `on_close` after, as the web UI does), then loads the plugin again if
   its settings changed; it refuses while that plugin's menu is open elsewhere. Adding and removing
   declarations, and a menu a plugin did not declare, go through the prompt:
   `send_input('/plugins configure NAME')`.
@@ -977,6 +978,14 @@ A `SettingsMenu` (from `pydantic_ai_pax.plugins`) has:
   a row an action adds meanwhile opens its menu once the menu opens again.
 - `searchable`, whether the terminal list can be filtered (default `True`): `/`
   starts search when the list offers Space cycling; otherwise, typing filters.
+- `on_open` and `on_close`, for code that runs around the menu wherever it opens, such
+  as choosing a value before the rows show or marking the plugin configured once the
+  user is done: each is a zero-argument async function that returns the lines to show,
+  like an action's. `on_open` runs before the rows are read and `on_close` after,
+  also when the menu fails; when `on_open` raises, the menu does not open. The
+  terminal runs them once around the whole list. The web UI saves each edit on its
+  own, so it runs them around each edit, and not when it only shows the rows. A menu
+  a row opens through `menus` runs its own, inside this menu's.
 
 `Dialogs` asks the user wherever the menu was opened, and every method waits for the
 answer. Backing out returns `None` or `False`, never raises:
@@ -1041,7 +1050,9 @@ Overriding `configure()` for a terminal-only menu is deprecated: it warns when t
 is defined (Pax hides warnings unless it runs with `-W default` or `PYTHONWARNINGS`; tests
 show them), and an override is ignored from 1.0. Calling `self.configure()` to open the
 declared menu, as a command can, stays supported. Declare every menu with
-`settings_menu()`; an action can open further dialogs through the `Dialogs` it is given.
+`settings_menu()`; an action can open further dialogs through the `Dialogs` it is given,
+and code that ran around the menu in a `configure()` override goes in `on_open` and
+`on_close`. The built-in `logfire_mcp` (`on_open`) and `grain` (`on_close`) plugins use them.
 
 Plugin settings are plaintext SQLite. Never save a token, API key, or client
 secret in them: keep it in `/keys` with `prompt_api_key` and `save_key`, save only

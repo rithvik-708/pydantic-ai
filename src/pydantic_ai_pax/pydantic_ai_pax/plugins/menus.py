@@ -332,3 +332,26 @@ class SettingsMenu:
     Lists without eligible rows filter as you type and keep uppercase `R` for reset.
     Nonsearchable lists have no search and use lowercase `r` for reset.
     """
+    on_open: Callable[[], Awaitable[Sequence[str]]] | None = None
+    """Run as the menu opens, before its rows are read, wherever it opens; returns lines to show, as an action does.
+
+    The terminal runs it once before showing the list, and the web UI before each edit, since it saves
+    each edit on its own; showing the rows alone runs neither hook. A menu a row opens through `menus`
+    runs its own. When it raises, the menu does not open and `on_close` does not run.
+    """
+    on_close: Callable[[], Awaitable[Sequence[str]]] | None = None
+    """Run once the menu that `on_open` opened is done, also when showing it failed; returns lines to show.
+
+    The terminal runs it when the list closes, and the web UI after each edit.
+    """
+
+
+async def while_open(menu: SettingsMenu, use: Callable[[], Awaitable[Sequence[str]]]) -> list[str]:
+    """Run `use` with `menu` open, between its `on_open` and `on_close`; every line they return, in that order."""
+    messages = list(await menu.on_open()) if menu.on_open is not None else []
+    try:
+        messages += await use()
+    finally:
+        if menu.on_close is not None:
+            messages += await menu.on_close()
+    return messages

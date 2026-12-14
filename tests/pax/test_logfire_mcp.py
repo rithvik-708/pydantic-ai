@@ -4,6 +4,7 @@ import inspect
 import io
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from functools import partial
 from pathlib import Path
 
 import anyio
@@ -36,6 +37,7 @@ from pydantic_ai_harness.skills import Skills
 from pydantic_ai_pax import DEFAULT_PLUGINS, Session
 from pydantic_ai_pax.builtin_plugins.logfire_destination import OTHER, REGIONS, Destination, remember, remembered
 from pydantic_ai_pax.builtin_plugins.logfire_mcp import SETUP, LogfireMCPPlugin, LogfireMCPSource
+from pydantic_ai_pax.builtin_plugins.web.menu_forms import menu_info, set_row
 from pydantic_ai_pax.commands import Commands
 from pydantic_ai_pax.config import api_keys
 from pydantic_ai_pax.config.api_keys import KeyReference, SavedKey
@@ -705,6 +707,28 @@ async def test_a_new_setup_starts_from_the_logfire_last_set_up(tmp_path: Path, m
     script(monkeypatch, lists=[])
     assert await shell.loader.configure('logfire_mcp') == 'Logfire: nothing changed.'
     assert shell.saved()['url'] == LOGFIRE_EU_MCP_URL
+
+
+async def test_an_edit_in_the_web_ui_starts_from_the_logfire_last_set_up(tmp_path: Path) -> None:
+    """The page opens the menu for each edit, so its first edit switches; showing the rows does not."""
+    remember(REGIONS['Logfire EU'])
+    shell = Shell(tmp_path)
+    await shell.loader.enable('logfire_mcp')
+    menu = shell.loader.settings_menu('logfire_mcp')
+    assert menu is not None
+    shown = {field.key: field.value for field in (await anyio.to_thread.run_sync(menu_info, menu, ())).fields}
+    assert shown['url'] == LOGFIRE_US_MCP_URL
+    assert shell.saved() == {}
+    edit = partial(set_row, path=(), key='read_only', value='false')
+    assert await shell.loader.edit_settings('logfire_mcp', edit) == [
+        'Logfire tools connect to Logfire EU, the Logfire you last set up. Change it under Which Logfire.',
+        'Saved Tools.',
+    ]
+    assert (shell.saved()['url'], shell.saved()['read_only']) == (LOGFIRE_EU_MCP_URL, False)
+    # The plugin loaded again after the edit, so its browser sign-in connects to the Logfire it switched to.
+    client = shell.capability().client
+    assert isinstance(client, Client)
+    assert str(client.transport.url) == LOGFIRE_EU_MCP_URL
 
 
 async def test_without_a_terminal_the_menu_neither_opens_nor_switches_logfire(tmp_path: Path) -> None:

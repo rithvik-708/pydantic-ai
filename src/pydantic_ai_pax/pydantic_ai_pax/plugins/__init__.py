@@ -452,7 +452,8 @@ class PluginCatalog(Protocol):
         """Run `edit` on a loaded plugin's declared settings menu, then load the plugin again if its settings changed.
 
         This is what closing the menu after an edit does, so call it once per edit: a value applied
-        or reset through the menu's `source`, or one of its `actions` run with your own `Dialogs`.
+        or reset through the menu's `source`, or one of its `actions` run with your own `Dialogs`,
+        between the menu's `on_open` and `on_close`, as the web UI runs each edit.
         Raises `ValueError` when the plugin is not loaded, declares no menu, or its menu is already
         open, in the terminal or for another edit.
         """
@@ -1790,7 +1791,8 @@ class Plugin(Generic[SettingsT, DepsT]):
     async def configure(self) -> str:
         """Show the settings menu in the terminal: `/plugins configure NAME`, `c` in `/plugins`, and on enable or add.
 
-        It shows `settings_menu` and returns what changed. Overriding it is deprecated: declare the menu instead.
+        It shows `settings_menu` and returns what changed. Overriding it is deprecated: declare the menu instead,
+        with `SettingsMenu.on_open` and `on_close` for code that runs around it.
         """
         return await self._configure()
 

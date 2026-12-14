@@ -13,7 +13,7 @@ from termflow.tui.menu import Menu
 from termflow.tui.pager import Pager
 from termflow.tui.textinput import TextInput
 
-from pydantic_ai_pax.plugins.menus import Action, Option, SettingsMenu
+from pydantic_ai_pax.plugins.menus import Action, Option, SettingsMenu, while_open
 from pydantic_ai_pax.ui.control_hints import ControlAction, ControlHints, HintContext
 from pydantic_ai_pax.ui.menus.field_menu import TERMINAL, FieldMenu, Runners, run_flow_async
 from pydantic_ai_pax.ui.menus.menu_worker import full_terminal, menu_key, run_worker
@@ -282,7 +282,12 @@ async def run_settings_menu(menu: SettingsMenu, runners: Runners | None = None) 
 
 
 async def _run_menu(menu: SettingsMenu, runners: Runners, dialogs: TerminalDialogs) -> list[str]:
-    """One menu's list; a row that opens another menu shows it, then this list again."""
+    """One menu's list, between its `on_open` and `on_close`; a row's menu shows, then this list again."""
+    return await while_open(menu, partial(_run_list, menu, runners, dialogs))
+
+
+async def _run_list(menu: SettingsMenu, runners: Runners, dialogs: TerminalDialogs) -> list[str]:
+    """The list itself, read and shown once `on_open` has run."""
 
     def acts(action: Action) -> Callable[[], Awaitable[Sequence[str]]]:
         return lambda: action(dialogs)

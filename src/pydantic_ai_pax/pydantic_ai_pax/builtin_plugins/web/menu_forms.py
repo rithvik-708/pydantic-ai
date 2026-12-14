@@ -1,13 +1,14 @@
 """Settings menus and forms as the page shows them: a plugin's form, a menu's rows, and an edit through a menu."""
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from functools import partial
 
 from anyio import to_thread
 from pydantic.errors import PydanticInvalidForJsonSchema
 
 from pydantic_ai_pax.builtin_plugins.web.protocol import Choice, MenuField, MenuInfo, PluginForm
 from pydantic_ai_pax.plugins import PluginInfo
-from pydantic_ai_pax.plugins.menus import Dialogs, FieldRow, SettingsMenu
+from pydantic_ai_pax.plugins.menus import Dialogs, FieldRow, SettingsMenu, while_open
 
 
 def plugin_form(info: PluginInfo) -> PluginForm | None:
@@ -21,14 +22,33 @@ def plugin_form(info: PluginInfo) -> PluginForm | None:
     return PluginForm(json_schema=schema, values=info.settings.model_dump(mode='json', by_alias=True))
 
 
+def _opens(menu: SettingsMenu, key: str) -> Callable[[], SettingsMenu]:
+    build = menu.menus.get(key)
+    if build is None:
+        raise LookupError(f'{menu.source.title} has no menu {key!r}.')
+    return build
+
+
 def _submenu(menu: SettingsMenu, path: Sequence[str]) -> SettingsMenu:
     """The menu reached from `menu` by choosing each row of `path` in turn; builds them, so call it off the loop."""
     for key in path:
-        build = menu.menus.get(key)
-        if build is None:
-            raise LookupError(f'{menu.source.title} has no menu {key!r}.')
-        menu = build()
+        menu = _opens(menu, key)()
     return menu
+
+
+async def _edit_open(
+    menu: SettingsMenu, path: Sequence[str], edit: Callable[[SettingsMenu], Awaitable[list[str]]]
+) -> list[str]:
+    """Edit the menu at `path` with it and each menu on the way open, as the terminal holds them while it shows one."""
+
+    async def use() -> list[str]:
+        if not path:
+            return await edit(menu)
+        # Building it may read files or the keyring, as its rows may.
+        inner = await to_thread.run_sync(_opens(menu, path[0]))
+        return await _edit_open(inner, path[1:], edit)
+
+    return await while_open(menu, use)
 
 
 def menu_info(menu: SettingsMenu, path: Sequence[str]) -> MenuInfo:
@@ -65,8 +85,14 @@ def _row(menu: SettingsMenu, key: str) -> FieldRow:
 
 
 async def set_row(menu: SettingsMenu, *, path: Sequence[str], key: str, value: str | None) -> list[str]:
-    """Set a row as its menu does: empty text resets it, and a value the row rejects raises `ValueError`."""
-    menu = await to_thread.run_sync(_submenu, menu, path)
+    """Set a row as its menu does: empty text resets it, and a value the row rejects raises `ValueError`.
+
+    The menu, and each on the way to it, is open for the edit: its `on_open` runs first and its `on_close` after.
+    """
+    return await _edit_open(menu, path, partial(_set_row, key=key, value=value))
+
+
+async def _set_row(menu: SettingsMenu, *, key: str, value: str | None) -> list[str]:
     if key in menu.menus:
         raise LookupError(f'{menu.source.title}: {key!r} opens a menu; it takes no value.')
     row = await to_thread.run_sync(_row, menu, key)
@@ -79,8 +105,14 @@ async def set_row(menu: SettingsMenu, *, path: Sequence[str], key: str, value: s
 
 
 async def run_action(menu: SettingsMenu, *, path: Sequence[str], key: str, dialogs: Dialogs, owner: str) -> list[str]:
-    """Run a row's action, asking through `dialogs`; `owner`, the plugin or `/command`, names the menu in errors."""
-    menu = await to_thread.run_sync(_submenu, menu, path)
+    """Run a row's action, asking through `dialogs`; `owner`, the plugin or `/command`, names the menu in errors.
+
+    The menu, and each on the way to it, is open for the action, as for `set_row`.
+    """
+    return await _edit_open(menu, path, partial(_run_action, key=key, dialogs=dialogs, owner=owner))
+
+
+async def _run_action(menu: SettingsMenu, *, key: str, dialogs: Dialogs, owner: str) -> list[str]:
     action = menu.actions.get(key)
     if action is None:
         raise LookupError(f'{owner} has no action {key!r}.')

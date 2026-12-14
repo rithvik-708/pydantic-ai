@@ -2,6 +2,7 @@
 
 import io
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import anyio
@@ -28,12 +29,14 @@ from pydantic_ai_pax.builtin_plugins.grain import (
     KEY_ACCOUNT,
     KEY_NAME,
     TOKEN_ACCOUNT,
+    TOKEN_ROW,
     GrainConnection,
     GrainForm,
     GrainPlugin,
     choose_token,
     grain_command,
 )
+from pydantic_ai_pax.builtin_plugins.web.menu_forms import run_action
 from pydantic_ai_pax.commands import Commands
 from pydantic_ai_pax.config import PluginSettings, api_keys
 from pydantic_ai_pax.config.api_keys import KeyReference
@@ -518,6 +521,26 @@ async def test_the_web_ui_runs_the_token_action_and_the_plugin_loads_again(tmp_p
     assert saved.settings == {'read_only': True, 'include_instructions': True}, 'the web UI marks it configured too'
     capability = await loader_run(loader)
     assert capability is not None and sign_in(capability).tokens.name == TOKEN_ACCOUNT
+
+
+async def test_an_edit_in_the_web_ui_marks_it_configured_as_closing_the_terminal_menu_does(tmp_path: Path) -> None:
+    store = SettingsStore(tmp_path / 'settings.db')
+    loader: PluginLoader[None] = PluginLoader(
+        store=store,
+        console=terminal(),
+        commands=Commands(),
+        session_start=lambda: SessionStart(agent=Agent(TestModel())),
+        builtin=[plugin for plugin in DEFAULT_PLUGINS if plugin.id == 'grain'],
+    )
+    await loader.load_all()
+    await loader.enable('grain')
+    [saved] = store.plugins()
+    assert saved.settings == {}
+    # Backing out of the token's dialog saves nothing itself; the page's edit still ran the menu's `on_close`.
+    edit = partial(run_action, path=(), key=TOKEN_ROW, dialogs=ScriptedDialogs([Back()]), owner='grain')
+    assert await loader.edit_settings('grain', edit) == ['Grain key unchanged.']
+    [saved] = store.plugins()
+    assert saved.settings == {'read_only': True, 'include_instructions': True}
 
 
 def test_an_invalid_saved_choice_fails_closed() -> None:

@@ -195,6 +195,47 @@ def test_a_command_menu_action_asks_through_the_page(make_web: MakeWeb) -> None:
     assert 'Counted 1.' in terminal(web_)
 
 
+def test_the_page_opens_a_menu_for_each_edit(make_web: MakeWeb) -> None:
+    """The page saves each edit on its own, so each runs the hooks of its menu and of each menu on the way to it."""
+    web_ = make_web(Agent(TestModel()))
+    events: list[str] = []
+
+    def hooked(name: str, **menus: Callable[[], SettingsMenu]) -> SettingsMenu:
+        async def opened() -> Sequence[str]:
+            events.append(f'open {name}')
+            return [f'Opened {name}.']
+
+        async def closed() -> Sequence[str]:
+            events.append(f'close {name}')
+            return []
+
+        async def count(dialogs: Dialogs) -> list[str]:
+            return [f'Counted in {name}.']
+
+        source = Counter(counted=[], title=name)
+        return SettingsMenu(source=source, actions={'count': count}, menus=menus, on_open=opened, on_close=closed)
+
+    menu = hooked('outer', more=lambda: hooked('inner'))
+    web_.shell.commands.register(Command(name='counter', description='Count.', handler=lambda _: '', menu=lambda: menu))
+    # Showing the rows is not an edit: neither hook runs.
+    assert fields(web_, 'counter')['count']['value'] == '0'
+    assert web_.get('/api/commands/counter/fields?menu=more').json()['title'] == 'inner'
+    assert events == []
+    assert web_.post('/api/commands/counter/fields/count', {'value': '2'}).json()['messages'] == [
+        'Opened outer.',
+        'Set to 2.',
+    ]
+    assert events == ['open outer', 'close outer']
+    events.clear()
+    done = web_.post('/api/commands/counter/fields/count/action?menu=more').json()
+    assert done['messages'] == ['Opened outer.', 'Opened inner.', 'Counted in inner.']
+    assert events == ['open outer', 'open inner', 'close inner', 'close outer']
+    events.clear()
+    # A value the row rejects still closes what opened for it.
+    assert web_.post('/api/commands/counter/fields/count', {'value': 'x'}).json()['detail'] == 'Type a number.'
+    assert events == ['open outer', 'close outer']
+
+
 def test_settings_save_one_at_a_time(tmp_path: Path) -> None:
     """The page edits `/set` from a worker thread while the terminal may too: each save holds the context's lock."""
     held: list[bool] = []

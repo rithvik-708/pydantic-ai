@@ -182,14 +182,9 @@ class GrainPlugin(Plugin[GrainSettings]):
             source=GrainForm(self.connection),
             actions={TOKEN_ROW: partial(choose_token, connection=self.connection)},
             searchable=False,
+            # Closing the menu, or an edit in the web UI, counts as configuring it.
+            on_close=partial(_mark_configured, self.connection),
         )
-
-    async def _configure(self) -> str:
-        message = await super()._configure()
-        if self.host.console.is_terminal:
-            # Closing the terminal menu counts as configuring it; the web UI's panel has no close to hook.
-            await to_thread.run_sync(self.connection.mark_configured)
-        return message
 
     async def on_session_start(self, event: SessionStart) -> None:
         connection = self.connection
@@ -200,6 +195,11 @@ class GrainPlugin(Plugin[GrainSettings]):
                 'Grain uses its defaults (read-only, browser sign-in). /grain picks a /keys token and changes settings.'
             )
         await warn_if_signed_out(SIGN_IN, self.host.console)
+
+
+async def _mark_configured(connection: GrainConnection) -> Sequence[str]:
+    await to_thread.run_sync(connection.mark_configured)
+    return ()
 
 
 def _resolve(reference: KeyReference, _ctx: RunContext[None]) -> str:

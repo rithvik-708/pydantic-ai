@@ -7,6 +7,7 @@ import sys
 import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 
 import anyio
 import pytest
@@ -464,6 +465,56 @@ async def test_settings_menu_runs_actions_with_terminal_dialogs_under_one_hold()
     # The outer hold spans the whole menu; each widget's own hold nests inside it.
     assert held[0] == 'hold leave_screen=True' and held[-1] == 'release'
     assert held.count('release') == len(script.opened) + 1
+
+
+def hooked(fields: Fields, events: list[str], name: str, **menus: Callable[[], SettingsMenu]) -> SettingsMenu:
+    """A menu over `fields` whose `on_open` and `on_close` record when they run, with what the rows hold then."""
+
+    async def opened() -> Sequence[str]:
+        events.append(f'open {name}: rows read {len(fields.read_on_loop)} times')
+        return [f'Opened {name}.']
+
+    async def closed() -> Sequence[str]:
+        events.append(f'close {name}: name is {fields.value}')
+        return [f'Closed {name}.']
+
+    return SettingsMenu(source=fields, menus=menus, on_open=opened, on_close=closed)
+
+
+async def test_settings_menu_runs_on_open_before_its_rows_and_on_close_after_its_list() -> None:
+    events: list[str] = []
+    outer, inner = Fields(), Fields()
+    menu = hooked(outer, events, 'outer', token=lambda: hooked(inner, events, 'inner'))
+    script = Script([pick('token'), CLOSED, pick('name'), CLOSED], [], [typed('grace')])
+    messages = await run_settings_menu(menu, script.runners)
+    assert messages == ['Opened outer.', 'Opened inner.', 'Closed inner.', 'Saved Name.', 'Closed outer.']
+    # A row's menu opens and closes with its own list, inside the one that opened it.
+    assert events == [
+        'open outer: rows read 0 times',
+        'open inner: rows read 0 times',
+        'close inner: name is ada',
+        'close outer: name is grace',
+    ]
+
+
+async def test_on_close_runs_when_the_menu_fails_and_a_failed_on_open_keeps_it_shut() -> None:
+    events: list[str] = []
+
+    def broken(menu: Menu) -> MenuResult:
+        raise RuntimeError('The terminal went away.')
+
+    with pytest.raises(RuntimeError, match='went away'):
+        await run_settings_menu(hooked(Fields(), events, 'menu'), Runners(run_list=broken))
+    assert events == ['open menu: rows read 0 times', 'close menu: name is ada']
+
+    async def refuse() -> Sequence[str]:
+        raise ValueError('Not now.')
+
+    script = Script([CLOSED], [], [])
+    with pytest.raises(ValueError, match='Not now'):
+        await run_settings_menu(replace(hooked(Fields(), events, 'refused'), on_open=refuse), script.runners)
+    assert script.opened == []
+    assert events == ['open menu: rows read 0 times', 'close menu: name is ada']
 
 
 class Settings(BaseModel):
